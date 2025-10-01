@@ -1,0 +1,453 @@
+/*
+ * Project name:
+     Lcd_Test (Demonstration of the LCD library routines)
+ * Copyright:
+     (c) Mikroelektronika, 2013.
+ * Revision History:
+     20130113:
+       - initial release (FJ);
+ * Description:
+     This code demonstrates how the usage of the LCD 4-bit library. LCD is first
+     initialized, then some text is written, then the text is moved.
+ * Test configuration:
+     MCU:             ATMEGA32
+                      http://www.atmel.com/Images/doc2503.pdf
+     dev.board:       easyavr v7 lcd
+                      http://www.mikroe.com/easyavr/
+     Oscillator:      External Clock 08.0000 MHz
+     Ext. Modules:    Character LCD 2x16
+                      http://www.mikroe.com/store/components/various/
+     SW:              mikroC PRO for AVR
+                      http://www.mikroe.com/mikroc/avr/
+ * NOTES:
+     - Turn on the LCD backlight on the EasyAVR v7 board (SW3.1).
+ */
+char i, n;
+int posCursor, hour = 0, minute = 0, sec = 0, date = 1, month = 1, year = 20,
+flagShift = 1, k = 0, isErrorShowed = 0, row;
+
+void T1Delay() {
+  TCNT1H = 0b11101100; // 60652 counts to 0.125s
+  TCNT1L = 0b11101100;
+  TCCR1B = 0b00000100; // f/256
+  while ((TIFR&(1<<TOV1))==0); // wait for TOV1 to overflow
+  TCCR1B = 0; // stop timer 1
+  TIFR = (1<<TOV1); // clear TOV1
+}
+
+void T2Delay() {
+  TCNT1H = 0b11111111; // 60652 counts to 10us
+  TCNT1L = 0b11111110;
+  TCCR1B = 0b00000100; // f/256
+  while ((TIFR&(1<<TOV1))==0); // wait for TOV1 to overflow
+  TCCR1B = 0; // stop timer 1
+  TIFR = (1<<TOV1); // clear TOV1
+}
+
+void call_e1(void) {
+  PORTA6_bit = 1;
+}
+
+void call_e0(void) {
+  PORTA6_bit = 0;
+}
+
+void call_rs1(void) {
+  PORTA4_bit = 1;
+}
+
+void call_rs0(void) {
+  PORTA4_bit = 0;
+}
+
+void port_init(void) {
+  PORTD = 0x00;
+  DDRD = 0xFF;
+
+  PORTA = 0x00;
+  DDRA = 0xFF;
+}
+
+ void setNibble(char d) {
+    call_e1();
+    T2Delay(); //Delay_us(20);
+    PORTD = (d&0xF0);
+    T2Delay(); //Delay_us(10);
+    call_e0();
+    T2Delay(); //Delay_us(50);
+}
+
+  void set_state(char d) {
+     setNibble(d);
+     setNibble(d << 4);
+ }
+ 
+void lcd_command(char cmd) {
+    call_rs0();
+    set_state(cmd);
+}
+
+void lcd_data(char d) {
+    call_rs1();
+    set_state(d);
+}
+
+void send_str(char s[]) {
+   for (n = 0; s[n] != ' '; n++) {
+      lcd_data(s[n]);
+   }
+}
+
+void set_pos(char x, char y){
+  char pos;
+  pos = (0x40*y+x) | 0b10000000;
+  lcd_command(pos);
+}
+
+ void errorDataMessage(){
+       set_pos( 11,0);
+       send_str("Error ");
+       posCursor = 0;
+       set_pos( 2,0);
+       isErrorShowed = 1;
+}
+
+void clearMessage(){
+       set_pos( 11,0);
+       lcd_data(' ');
+       lcd_data(' ');
+       lcd_data(' ');
+       lcd_data(' ');
+       lcd_data(' ');
+
+       posCursor=0;
+       set_pos(2,0);
+       isErrorShowed=0;
+}
+
+void lcdInitialSequence() {
+ setNibble(0b00110000); // 8 Bit
+   T2Delay(); //Delay_ms(10);
+   setNibble(0b00110000); // 8 Bit
+   setNibble(0b00110000); // 8 Bit
+   setNibble(0b00100000);  // 4 Bit
+}
+
+void LCD_Initial(void) {
+   lcdInitialSequence();
+   lcd_command(0b00101000); //  function set  4 Bit Page 0
+   T1Delay(); //Delay_ms(10);
+   lcd_command(0b00000001);   //  Clear Display
+   T1Delay(); //Delay_ms(10);
+   lcd_command(0b00001100); // D = 1 C = 0 B = 0
+}
+
+char intToString(int n) {
+  return n + '0';
+}
+
+void outputValue(int v) {
+   lcd_data(intToString(v / 10));
+   lcd_data(intToString(v % 10));
+   lcd_command(0b00010000);
+}
+
+char keypad_get_key() {
+
+    char keypad[4][4] = {
+    {'1', '2', '3', 'A'},
+    {'4', '5', '6', 'B'},
+    {'7', '8', '9', 'C'},
+    {'*', '0', '#', 'D'}
+    };
+
+    for (row = 0; row < 4; row++) {
+      PORTC = ~(0x01 << row);
+      T2Delay(); //delay_ms(5);
+    if (((PINC & 0b00010001) == 0) || ((PINC & 0b00010100) == 0)
+    || ((PINC & 0b00011000) == 0) || ((PINC & 0b00101000) == 0)
+    || ((PINC & 0b01000001) == 0) || ((PINC & 0b01000100) == 0)
+    || ((PINC & 0b01001000) == 0) || ((PINC & 0b10000001) == 0)
+    || ((PINC & 0b10000010) == 0) || ((PINC & 0b10000100) == 0)
+    || ((PINC & 0b10001000) == 0)){ // 1
+    
+        if (flagShift<0){
+        errorDataMessage();
+        }
+        return '\0';
+      }
+       if ((PINC & 0b00010010) == 0) { // 2
+       if (isErrorShowed == 1) clearMessage();
+       if (flagShift<0){
+       if ((posCursor == 0)&(hour != 23)) {
+          hour++;
+          lcd_command(0b00010000);
+          outputValue(hour);
+       }
+       if ((posCursor == 1)&(minute != 59)) {
+          minute++;
+          lcd_command(0b00010000);
+          outputValue(minute);
+       }
+       if ((posCursor == 2)&(sec != 59)) {
+          sec++;
+          lcd_command(0b00010000);
+          outputValue(sec);
+       }
+       if ((posCursor == 3)&(date != 31)) {
+          date++;
+          lcd_command(0b00010000);
+          outputValue(date);
+       }
+       if ((posCursor == 4)&(month != 12)) {
+          month++;
+          lcd_command(0b00010000);
+          outputValue(month);
+       }
+       if ((posCursor == 5)&(year != 99)) {
+          year++;
+          lcd_command(0b00010000);
+          outputValue(year);
+       }
+       }
+        T1Delay();
+        T1Delay();
+        return '\0';
+      }
+
+      if ((PINC & 0b00100001) == 0) { // 4  left
+        if (isErrorShowed == 1) clearMessage();
+        T1Delay();
+        T1Delay();
+        if (flagShift<0){
+          if (posCursor  ==3){
+             posCursor--;
+             set_pos(8, 0);
+          } else if (posCursor  !=0){
+           posCursor--;
+           lcd_command(0b00010000);
+           lcd_command(0b00010000);
+           lcd_command(0b00010000);
+          }
+
+        }
+        return '\0';
+      }
+       if ((PINC & 0b00100010) == 0) { // 5
+        T1Delay();
+        T1Delay();
+        set_pos(2, 0);
+        posCursor = 0;
+        return '+';
+      }
+      if ((PINC & 0b00100100) == 0) { // 6 right
+        if (isErrorShowed == 1) clearMessage();
+        T1Delay();
+        T1Delay();
+        if (flagShift<0){
+          if (posCursor  ==2){
+             posCursor++;
+             set_pos(2, 1);
+          } else if (posCursor != 5){
+             posCursor++;
+             lcd_command(0b00010100);
+             lcd_command(0b00010100);
+             lcd_command(0b00010100);
+          }
+
+        }
+        return '\0';
+      }
+       if ((PINC & 0b01000010) == 0) { // 8
+       if (isErrorShowed == 1) clearMessage();
+       if (flagShift<0){
+       if ((posCursor == 0)&(hour != 0)) {
+          hour--;
+          lcd_command(0b00010000);
+          outputValue(hour);
+       }
+       if ((posCursor == 1)&(minute != 0)) {
+          minute--;
+          lcd_command(0b00010000);
+          outputValue(minute);
+       }
+       if ((posCursor == 2)&(sec != 0)) {
+          sec--;
+          lcd_command(0b00010000);
+          outputValue(sec);
+       }
+       if ((posCursor == 3)&(date != 1)) {
+          date--;
+          lcd_command(0b00010000);
+          outputValue(date);
+       }
+       if ((posCursor == 4)&(month != 1)) {
+          month--;
+          lcd_command(0b00010000);
+          outputValue(month);
+       }
+       if ((posCursor == 5)&(year != 20)) {
+          year--;
+          lcd_command(0b00010000);
+          outputValue(year);
+       }
+       }
+        T1Delay();
+        T1Delay();
+        return '\0';
+      }
+    }
+    return '\0'; // No key pressed
+}
+
+int Is_Leap() {
+  if (year%4 == 0){
+     return 1;
+  } else return 0;
+}
+
+
+
+void main(){
+  char symbol;
+  port_init();
+  posCursor = 0;
+  T1Delay();
+  LCD_Initial();
+
+  PORTC = 0xF0; // all 4 rows 1, all 4 columns 0
+  DDRC = 0x0F;
+   set_pos(3, 0);
+   lcd_data(':');
+   set_pos(6, 0);
+   lcd_data(':');
+
+   set_pos(3, 1);
+   lcd_data('.');
+   set_pos(6, 1);
+   lcd_data('.');
+
+   set_pos(1, 0);
+   outputValue(hour);
+
+   set_pos(4, 0);
+   outputValue(minute);
+
+   set_pos(7, 0);
+   outputValue(sec);
+
+   set_pos(1, 1);
+   outputValue(date);
+
+   set_pos(4, 1);
+   outputValue(month);
+
+   set_pos(7, 1);
+   outputValue(year);
+
+   set_pos(2, 0);
+
+  while (1) {
+
+   symbol = keypad_get_key();
+
+   if ((symbol != '\0')&(symbol != '+')) {
+    lcd_data(symbol);
+    lcd_command(0b00010000); // left
+    }
+  while (flagShift > 0) {
+
+    for (k = 0; k < 8; k++) {
+      symbol = keypad_get_key();
+      if (symbol == '+'){
+      lcd_command(0b00001100); // D = 1 C = 0 B = 0
+      flagShift = -flagShift;
+      }
+      T1Delay();
+    }
+    if (flagShift > 0){
+    sec++;
+    if (sec >= 60) {
+        sec = 0;
+        minute++;
+        if (minute >= 60) {
+            minute = 0;
+            hour++;
+            if (hour >= 24) {
+                hour = 0;
+                date++;
+                if ( (date >= 32) || ( (date >= 31)&( month==4 | month==6 | month==9 | month==11) )
+                || ( (date >= 30)&( month==2)&Is_Leap() ) || ( (date >= 29)&( month==2)&!Is_Leap() ) ){
+                    date = 1;
+                    month++;
+                    if (month >= 13) {
+                        month = 1;
+                        if (year >= 99) {
+                        year = 19;
+                        }
+                        year++;
+                    }
+                }
+            }
+        }
+    }
+
+    set_pos(8, 0);
+        lcd_command(0b00010000);
+        outputValue(sec);
+    set_pos(5, 0);
+        lcd_command(0b00010000);
+        outputValue(minute);
+    set_pos(2, 0);
+        lcd_command(0b00010000);
+        outputValue(hour);
+    set_pos(2, 1);
+        lcd_command(0b00010000);
+        outputValue(date);
+    set_pos(5, 1);
+        lcd_command(0b00010000);
+        outputValue(month);
+    set_pos(8, 1);
+        lcd_command(0b00010000);
+        outputValue(year);
+    set_pos(2, 0);
+    }
+  }
+
+  while (flagShift < 0) {
+    lcd_command(0b00001110); // D = 1 C = 1 B = 0
+    symbol = keypad_get_key();
+
+    if ((symbol != '\0')&(symbol != '+')) {
+       lcd_data(symbol);
+       lcd_command(0b00010000); // left
+    }
+
+    if (((date == 31)&(month==2 | month==4 | month==6 | month==9 | month==11))&(symbol == '+')){
+       errorDataMessage();
+    }
+    else
+       if (((date == 30)&(month==2))&(symbol == '+')){
+         errorDataMessage();
+       }
+       else
+           if (date ==29){
+              if(month == 2 & !Is_Leap() & symbol == '+'){
+                 errorDataMessage();
+               }
+               else
+                   if(symbol == '+'){
+                     clearMessage();
+                     lcd_command(0b00001100); // D = 1 C = 0 B = 0
+                     flagShift = -flagShift;
+                   }
+           }
+           else
+               if(symbol == '+'){
+                 clearMessage();
+                 lcd_command(0b00001100); // D = 1 C = 0 B = 0
+                 flagShift = -flagShift;
+               }
+    }
+  }
+}
